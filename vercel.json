@@ -2,6 +2,10 @@
   "framework": null,
   "buildCommand": "npm run build",
   "outputDirectory": "public",
+  "functions": { "api/provider-claim.js": { "includeFiles": "public/.well-known/unet-miniapp.json" } },
+  "rewrites": [
+    { "source": "/.well-known/unet-provider-claim.json", "destination": "/api/provider-claim" }
+  ],
   "headers": [
     { "source": "/(.*)", "headers": [
       { "key": "X-Content-Type-Options", "value": "nosniff" },
