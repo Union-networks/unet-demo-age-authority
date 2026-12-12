@@ -1,0 +1,13 @@
+{
+  "serviceId": "demo-age-authority",
+  "miniProgramId": "demo-age-authority",
+  "name": "Demo Age Authority",
+  "provider": "U-net Demo Age Authority",
+  "description": "Age credential information for the U-net supermarket demonstration. Issuance is not enabled.",
+  "category": "Identity",
+  "icon": "id-card-outline",
+  "origin": "https://gov.egress.live",
+  "launchUrl": "https://gov.egress.live/",
+  "permissions": [],
+  "notificationCategories": []
+}

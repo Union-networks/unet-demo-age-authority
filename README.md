@@ -4,9 +4,13 @@ Staging-only issuer for the Android supermarket demonstration. The supermarket
 is a different service: it verifies current eligibility and must not receive the
 shopper's birth date. This is not a government issuer or an identity-proofing service.
 
-The first increment is the private eligibility predicate, not a credential, a
-verifier result, a deployed miniapp, or a right to enter the restricted shop.
-Run `npm test` with Node.js 20 or later. No dependencies or network are needed.
+The read-only miniapp is served at https://gov.egress.live/ and publishes its
+discovery manifest at `/.well-known/unet-miniapp.json`. Vercel serves only
+`public/` after `npm run build` checks the age policy and public files. No
+dependencies, private environment variables or network calls are needed to build.
+The miniapp requests no permissions. The private eligibility predicate is not a
+credential or a verifier result. No domain claim, issuer or login is activated
+by deployment; publish only the ownership proof supplied by the staging dashboard.
 
 Use only operator-provisioned synthetic birth dates attached to the authenticated
 issuer-scoped account. Calculate the threshold at midnight in Europe/Amsterdam.

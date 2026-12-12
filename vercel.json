@@ -1,0 +1,16 @@
+{
+  "framework": null,
+  "buildCommand": "npm run build",
+  "outputDirectory": "public",
+  "headers": [
+    { "source": "/(.*)", "headers": [
+      { "key": "X-Content-Type-Options", "value": "nosniff" },
+      { "key": "Referrer-Policy", "value": "no-referrer" },
+      { "key": "Content-Security-Policy", "value": "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'" }
+    ] },
+    { "source": "/.well-known/unet-miniapp.json", "headers": [
+      { "key": "Cache-Control", "value": "no-store" },
+      { "key": "Content-Type", "value": "application/json; charset=utf-8" }
+    ] }
+  ]
+}
