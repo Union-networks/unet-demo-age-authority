@@ -80,9 +80,10 @@ async function dispatch(db,request,url,action) {
     return json({success:true});
   }
   if (action === "delivery") {
-    requireThat([...url.searchParams.keys()].join() === "requestId","invalid_request");
+    const requestId = url.searchParams.get("requestId");
+    requireThat(url.searchParams.size === 1 && requestId && /^[A-Za-z0-9._:-]{1,512}$/.test(requestId),"invalid_request");
     const capability = /^Bearer ([A-Za-z0-9._~+/-]+=*)$/i.exec(request.headers.get("authorization") || "")?.[1];
-    return json(await deliver(db,url.searchParams.get("requestId"),capability));
+    return json(await deliver(db,requestId,capability));
   }
   if (action === "ack") {
     const body = await request.json();

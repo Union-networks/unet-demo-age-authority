@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {execFileSync} from "node:child_process";
 import {route} from "../src/routes.js";
+import delivery from "../api/unet/attestations/delivery.js";
 import {serviceId,origin,issuerId} from "../src/config.js";
 import {ageCheck} from "../src/policy.js";
 import {providerDatabaseOptions} from "../src/provider-database-options.js";
@@ -30,6 +31,21 @@ test("Engage readiness endpoints implement SDK protocol v2, including both offic
     process.env.VERCEL_ENV = "preview";
     assert.equal((await route(new Request(service.endpoints.challenge,{method:"OPTIONS"}))).status,404);
   } finally { if (previous === undefined) delete process.env.VERCEL_ENV; else process.env.VERCEL_ENV=previous; }
+});
+
+test("fixed wallet delivery route admits only one exact requestId and still requires the bearer",async()=>{
+  const url=origin+"/api/unet/attestations/delivery";
+  const options=await delivery.fetch(new Request(url,{method:"OPTIONS"}));
+  assert.equal(options.status,204);
+  assert.equal(options.headers.get("x-unet-protocol-version"),"2");
+  const get=query=>route(new Request(url+"?"+query),()=>({query:()=>assert.fail("no lookup before capability")}));
+  for (const query of ["","requestId=","requestId=bad%20id","requestId=x&requestId=y",
+    "requestId=x&action=delivery","requestId=x&deliveryCapability=secret","other=x"]) {
+    assert.equal((await get(query)).status,400);
+  }
+  const response=await get("requestId=fixture-1");
+  assert.equal(response.status,403);
+  assert.equal((await response.json()).error,"delivery_capability_invalid");
 });
 
 test("wrong profile, unapproved signer, alternate age range and ambiguous matches fail closed",()=>{
