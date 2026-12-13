@@ -1,7 +1,7 @@
 import {timingSafeEqual} from "node:crypto";
 import {createUnetProtocolOptionsHandler,assertDirectLoginBrowserOrigin} from "@u-net/server";
 import {database,subject} from "./database.js";
-import {login,principal,selfTest} from "./login.js";
+import {login,officialInbox,principal,selfTest} from "./login.js";
 import {origin,serviceId,json,requireThat,eulaVersion} from "./config.js";
 import {broadcast} from "./broadcast.js";
 import {admit,deliver,revoke,refreshRevocation} from "./issuance.js";
@@ -104,6 +104,7 @@ async function dispatch(db,request,url,action) {
     }
     return json({success:true,state:"revoked"});
   }
+  if (action === "officialInbox") return officialInbox(db,request);
   if (action === "broadcast") return broadcast(db,request);
   if (action === "selfTest") return selfTest(db,request);
   const {handlers,service} = login(db);

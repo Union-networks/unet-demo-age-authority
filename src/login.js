@@ -1,5 +1,6 @@
 import {createHmac, timingSafeEqual, createHash, createPublicKey} from "node:crypto";
 import {createDirectLoginService, createDirectLoginWebHandlers, createProviderSelfTestHandler,
+  canonicalOfficialInboxRegistration, registerOfficialMessagingInbox,
   PostgresDirectLoginAccountStore, PostgresDirectLoginChallengeStore, PostgresOfficialMessagingInboxStore} from "@u-net/server";
 import {fetchUnetControlPublicKeys, verifyDomainAdminControlAuthorizationV2} from "@u-net/issuer";
 import {origin, serviceId, control, json, requireThat} from "./config.js";
@@ -28,9 +29,44 @@ export async function principal(db, request) {
   return id;
 }
 
+export async function officialInbox(pool, request) {
+  const version = request.headers.get("x-unet-inbox-binding");
+  requireThat(version === null || version === "1", "invalid_request");
+  const registration = await request.json().catch(()=>null);
+  requireThat(registration?.origin === origin && registration.serviceId === serviceId
+    && ["scopedUserId","mailboxAddress","recipientEncryptionPublicKey","sendCapability",
+      "recipientReference","signedAtIso","signature"].every(field =>
+      typeof registration[field] === "string" && registration[field] && !/[\r\n\0]/.test(registration[field]))
+    && /^[A-Za-z0-9_-]{43}$/.test(registration.recipientEncryptionPublicKey), "invalid_request");
+  try {
+    await transaction(pool, async db => {
+      // Serialize with retirement and competing registrations before checking the signature.
+      const {scopedUserId} = registration;
+      const account = await db.query(`SELECT 1 FROM unet_service_accounts_v2
+        WHERE scoped_user_id=$1 AND status='active' FOR UPDATE`, [scopedUserId]);
+      requireThat(account.rowCount === 1, "official_inbox_account_unavailable");
+      await registerOfficialMessagingInbox({serviceId,origin,registration,
+        accountStore:new PostgresDirectLoginAccountStore(db),
+        inboxStore:new PostgresOfficialMessagingInboxStore(db)});
+      // The SDK treats the same mailbox/reference as idempotent even if the key differs.
+      const saved = await db.query(`SELECT 1 FROM unet_official_inboxes_v2
+        WHERE scoped_user_id=$1 AND status='active' AND mailbox_address=$2
+          AND recipient_encryption_public_key=$3 AND send_capability=$4 AND recipient_reference=$5
+        FOR UPDATE`, [scopedUserId,registration.mailboxAddress,registration.recipientEncryptionPublicKey,
+        registration.sendCapability,registration.recipientReference]);
+      requireThat(saved.rowCount === 1, "official_inbox_binding_conflict");
+    });
+  } catch (error) {
+    if (!error.message?.startsWith("official_inbox_") && error.code !== "23505") throw error;
+    return json({success:false,error:"unet_provider_request_failed"},409);
+  }
+  if (version === null) return json({success:true});
+  const requestDigest = createHash("sha256").update(canonicalOfficialInboxRegistration(registration)).digest("hex");
+  return json({success:true,recipientBinding:{version:1,requestDigest}});
+}
+
 export function login(pool) {
   const accountStore = new PostgresDirectLoginAccountStore(pool);
-  const inboxStore = new PostgresOfficialMessagingInboxStore(pool);
   const service = createDirectLoginService({
     serviceId, origin, accountStore, challengeStore: new PostgresDirectLoginChallengeStore(pool),
     challengeTtlSeconds: 120, sessionTtlSeconds: ttl,
@@ -42,7 +78,7 @@ export function login(pool) {
     })
   });
   const handlers = createDirectLoginWebHandlers({
-    serviceId, origin, accountStore, inboxStore, service,
+    serviceId, origin, accountStore, service,
     exchange: async ({scopedUserId}) => {
       await pool.query(`INSERT INTO age_subjects(account_id)
         SELECT scoped_user_id FROM unet_service_accounts_v2 WHERE scoped_user_id=$1 AND status='active'

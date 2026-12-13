@@ -113,6 +113,60 @@ test("isolated PostgreSQL + signed login, readiness, native admission, ledger re
   assert.equal(exchanged.status,200);
   assert.equal(exchanged.headers.getSetCookie().length,2);
   const cookie=exchanged.headers.getSetCookie()[0].split(";")[0];
+  const inboxHeaders={"x-unet-inbox-binding":"1"};
+  const token=()=>randomBytes(32).toString("base64url");
+  const inbox={protocolVersion:2,serviceId,origin,scopedUserId,mailboxAddress:"mbx_"+token(),
+    recipientEncryptionPublicKey:token(),sendCapability:"send_"+token(),recipientReference:randomBytes(32).toString("hex")};
+  const lines=r=>["unet-official-inbox-registration-v2",r.serviceId,r.origin,r.scopedUserId,r.mailboxAddress,
+    r.recipientEncryptionPublicKey,r.sendCapability,r.recipientReference,r.signedAtIso];
+  const registration=(changes={})=>{
+    const r={...inbox,signedAtIso:new Date().toISOString(),...changes};
+    return {...r,signature:signed(lines(r))};
+  };
+  const register=(r,headers=inboxHeaders)=>request("official-inbox",r,headers);
+  const checkAck=async r=>{
+    const response=await register(r);
+    assert.equal(response.status,200);
+    assert.match(response.headers.get("cache-control"),/no-store/);
+    assert.deepEqual(await response.json(),{success:true,recipientBinding:{version:1,
+      requestDigest:createHash("sha256").update(lines(r).join("\n")).digest("hex")}});
+  };
+  const denied=async r=>{
+    const response=await register(r);
+    assert.ok(!response.ok);
+    const body=await response.json();
+    assert.equal(body.success,false);
+    assert.equal(body.recipientBinding,undefined);
+  };
+  await t.test("official inbox: legacy registration, exact retry, no substitution or rebind",async()=>{
+    const legacy=await register(registration(),{});
+    assert.deepEqual(await legacy.json(),{success:true});
+    const retry=registration();
+    await checkAck(retry);
+    await checkAck(retry);
+    await denied({...retry,signature:token()});
+    await denied(registration({signedAtIso:new Date(Date.now()-360000).toISOString()}));
+    await denied(registration({recipientEncryptionPublicKey:token()}));
+    await denied(registration({sendCapability:"send_"+token()}));
+    await denied(registration({recipientReference:randomBytes(32).toString("hex")}));
+    await denied(registration({mailboxAddress:"mbx_"+token()}));
+    await denied(registration({origin:"https://other.invalid"}));
+    await denied(registration({scopedUserId:"different-account"}));
+    await checkAck(registration());
+    assert.equal((await pool.query("SELECT 1 FROM unet_official_inboxes_v2")).rowCount,1);
+  });
+  await t.test("official inbox: concurrent new registrations confirm only the committed recipient",async()=>{
+    const second="another_demo_account";
+    await owner.query("INSERT INTO unet_service_accounts_v2(scoped_user_id,account_public_key_pem,status) VALUES($1,$2,'active')",[second,pub]);
+    const fresh=registration({scopedUserId:second,mailboxAddress:"mbx_"+token(),recipientReference:randomBytes(32).toString("hex")});
+    const other=registration({...fresh,recipientEncryptionPublicKey:token()});
+    const responses=await Promise.all([register(fresh),register(other)]);
+    assert.equal(responses.filter(r=>r.ok).length,1);
+    const winner=responses[0].ok ? fresh : other;
+    await checkAck(winner);
+    await owner.query("UPDATE unet_official_inboxes_v2 SET status='retired' WHERE scoped_user_id=$1",[second]);
+    await denied(winner);
+  });
   const overview=async()=> (await request("overview",null,{cookie})).json();
   const user=await overview();
   assert.equal(user.state,"unassigned");
@@ -182,6 +236,7 @@ test("isolated PostgreSQL + signed login, readiness, native admission, ledger re
   const retire={protocolVersion:2,serviceId,origin,operationId,signedAtIso,scopedUserId,
     signature:signed(["unet-service-account-retirement-v2",serviceId,origin,scopedUserId,operationId,signedAtIso])};
   assert.equal((await request("account/retire",retire)).status,200);
+  await denied(registration());
   assert.equal((await request("overview",null,{cookie})).status,401);
   assert.equal((await delivery()).encryptedCredentialEnvelope,undefined);
   await processRevocation(pool,id);
