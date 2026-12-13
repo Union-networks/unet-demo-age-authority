@@ -15,14 +15,14 @@
     "worker": "node scripts/worker.js"
   },
   "dependencies": {
-    "@u-net/client": "file:vendor/u-net-client-2.0.0-rc.4.tgz",
-    "@u-net/contracts": "file:vendor/u-net-contracts-2.0.0-rc.4.tgz",
-    "@u-net/issuer": "file:vendor/u-net-issuer-2.0.0-rc.4.tgz",
-    "@u-net/server": "file:vendor/u-net-server-2.0.0-rc.4.tgz",
-    "@u-net/web-login": "file:vendor/u-net-web-login-2.0.0-rc.4-f8afbfde653e.tgz",
     "@noble/ciphers": "1.3.0",
     "@noble/curves": "1.9.7",
     "@noble/hashes": "1.8.0",
+    "@u-net/client": "2.0.0-rc.6",
+    "@u-net/contracts": "2.0.0-rc.6",
+    "@u-net/issuer": "2.0.0-rc.6",
+    "@u-net/server": "2.0.0-rc.6",
+    "@u-net/web-login": "2.0.0-rc.6",
     "pg": "8.22.0",
     "qrcode": "1.5.4"
   },
