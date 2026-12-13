@@ -77,8 +77,11 @@ export function selfTest(pool, request) {
       database: async () => {
         const {rows:[row]} = await pool.query(`SELECT current_user AS role,current_database() AS name,
           has_column_privilege('age_subjects','enabled','UPDATE') AS can_enable,
-          has_column_privilege('age_subjects','synthetic_birth_date','INSERT') AS can_seed`);
-        requireThat(row.name === serviceId && row.role === "age_runtime" && !row.can_enable && !row.can_seed);
+          has_column_privilege('age_subjects','synthetic_birth_date','INSERT,UPDATE') AS can_seed,
+          has_column_privilege('age_subjects','declared_demo_age','INSERT,UPDATE') AS can_override,
+          has_function_privilege('public.declare_demo_age(text,integer)','EXECUTE') AS can_declare`);
+        requireThat(row.name === serviceId && row.role === "age_runtime" && !row.can_enable
+          && !row.can_seed && !row.can_override && row.can_declare);
         mac("self-test");
       },
       replay: probe("SELECT digest FROM age_control_nonces LIMIT 0"),

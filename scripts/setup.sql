@@ -126,13 +126,18 @@ CREATE TABLE IF NOT EXISTS unet_official_broadcasts_v2 (
   outcomes jsonb, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- A demo declaration is a fixed synthetic age, never a stored user-entered date.
+ALTER TABLE age_subjects ADD COLUMN IF NOT EXISTS declared_demo_age smallint
+  CHECK (declared_demo_age BETWEEN 18 AND 125 AND synthetic_birth_date IS NULL);
+
 -- Changing the source invalidates the old decision, even if the user remains an adult.
 CREATE OR REPLACE FUNCTION age_source_changed() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF (NEW.synthetic_birth_date,NEW.enabled) IS DISTINCT FROM (OLD.synthetic_birth_date,OLD.enabled) THEN
+  IF (NEW.synthetic_birth_date,NEW.enabled,NEW.declared_demo_age)
+     IS DISTINCT FROM (OLD.synthetic_birth_date,OLD.enabled,OLD.declared_demo_age) THEN
     NEW.revision := OLD.revision + 1;
-    INSERT INTO age_revocations(request_id)
-      SELECT request_id FROM unet_attestation_requests_v2 WHERE service_account_ref=OLD.account_id
+    INSERT INTO public.age_revocations(request_id)
+      SELECT request_id FROM public.unet_attestation_requests_v2 WHERE service_account_ref=OLD.account_id
       AND state IN ('ready','delivered') ON CONFLICT DO NOTHING;
   END IF;
   RETURN NEW;
@@ -150,13 +155,29 @@ GRANT SELECT, INSERT, UPDATE ON unet_service_accounts_v2, unet_direct_login_chal
 GRANT DELETE ON unet_direct_login_challenges_v2 TO age_runtime;
 GRANT SELECT, INSERT ON age_bindings TO age_runtime;
 GRANT SELECT, INSERT, DELETE ON age_control_nonces TO age_runtime;
--- The web role can create an empty subject and lock a row but never assert age or enable issuance.
+-- No direct source writes. The only self-service transition is a pristine demo subject.
 GRANT SELECT, INSERT(account_id), UPDATE(lock_marker) ON age_subjects TO age_runtime;
 
-CREATE OR REPLACE FUNCTION age_purge_retired() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+CREATE OR REPLACE FUNCTION public.declare_demo_age(subject_id text, declared integer)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
-  UPDATE public.age_subjects SET enabled=false,synthetic_birth_date=NULL,reference=gen_random_uuid()
+  IF declared IS NULL OR declared NOT BETWEEN 18 AND 125 THEN RETURN false; END IF;
+  PERFORM 1 FROM public.unet_service_accounts_v2
+    WHERE scoped_user_id=subject_id AND status='active' FOR UPDATE;
+  IF NOT FOUND THEN RETURN false; END IF;
+  UPDATE public.age_subjects SET declared_demo_age=declared,enabled=true
+    WHERE account_id=subject_id AND revision=1 AND NOT enabled
+    AND synthetic_birth_date IS NULL AND declared_demo_age IS NULL
+    AND NOT EXISTS (SELECT FROM public.unet_attestation_requests_v2 WHERE service_account_ref=subject_id);
+  RETURN FOUND;
+END $$;
+REVOKE ALL ON FUNCTION public.declare_demo_age(text,integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.declare_demo_age(text,integer) TO age_runtime;
+
+CREATE OR REPLACE FUNCTION age_purge_retired() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+  UPDATE public.age_subjects SET enabled=false,synthetic_birth_date=NULL,declared_demo_age=NULL,reference=gen_random_uuid()
     WHERE account_id=NEW.scoped_user_id;
   RETURN NEW;
 END $$;

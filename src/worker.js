@@ -8,7 +8,7 @@ import {setTimeout as pause} from "node:timers/promises";
 import {issuerId,requireThat} from "./config.js";
 import {transaction,subject,queueRevocation} from "./database.js";
 import {current,lockedRequest} from "./issuance.js";
-import {syntheticAge} from "./age-policy.js";
+import {subjectAge} from "./age-policy.js";
 import {activePolicy,ledgerConfig} from "./policy.js";
 import {readLedgerNonce,requestJson} from "./ledger-transport.js";
 import {login} from "./login.js";
@@ -46,7 +46,7 @@ async function send(ledger,path,submission) {
 
 async function prepare(record,policy,person) {
   const {request,context} = record.input;
-  const age = syntheticAge(person.birthday,new Date(context.validFromEpoch*1000));
+  const age = subjectAge(person,new Date(context.validFromEpoch*1000));
   requireThat(age >= 18);
   const envelope = await createCredentialEnvelopeV2({
     requestType:request.checkId, schemaId:context.schemaId, issuerId, issuerKeyId:policy.keyId,

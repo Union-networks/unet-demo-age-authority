@@ -17,21 +17,25 @@
     <section aria-labelledby="credential-title">
       <img class="mark" src="/credential.svg" alt="" width="62" height="62">
       <div>
-        <h2 id="credential-title">Proof of age: 18+</h2>
-        <p>Confirms that a demo shopper is at least 18 without sharing their date of birth with the supermarket.</p>
+        <h2 id="credential-title">Demo Age 18+</h2>
+        <p>Self-declared for the supermarket demo. This is not verified proof of age.</p>
       </div>
     </section>
     <p class="status" id="status" role="status">Sign in to check your demo account.</p>
     <canvas id="qr" hidden aria-label="U-net sign-in QR"></canvas>
+    <div id="declaration" hidden>
+      <label for="birth-date">Demo date of birth</label>
+      <input id="birth-date" type="date" required autocomplete="off" aria-describedby="date-note">
+      <p id="date-note">Use a fictional date. Only the calculated demo age is saved, not the date. You can set it once.</p>
+    </div>
     <button id="action" disabled>Sign in with U-net</button>
-    <p id="reference" hidden></p>
     <details>
       <summary>About this credential</summary>
       <dl>
         <dt>Issuer</dt><dd>U-net Demo Age Authority</dd>
         <dt>Eligibility</dt><dd>18 or older on the issue date in the Netherlands.</dd>
         <dt>Wallet data</dt><dd>The credential contains your synthetic age at issue, account binding and expiry. It does not contain a date of birth.</dd>
-        <dt>Source</dt><dd>Synthetic demo records only. No identity document or personal details are needed here.</dd>
+        <dt>Source</dt><dd>A self-declared demo age or a synthetic test record. No identity document is checked.</dd>
       </dl>
     </details>
     <footer>Demonstration service &middot; Not a government issuer</footer>

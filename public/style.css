@@ -14,7 +14,11 @@ section p{margin:.5rem 0 0;color:#425650}
 button{font:inherit;font-weight:650;background:#126345;color:white;padding:.8rem 1.15rem;border:0;border-radius:6px;cursor:pointer;margin-bottom:1.25rem}
 button:disabled{opacity:.6;cursor:wait}
 button:focus-visible{outline:2px solid #126345;outline-offset:3px}
-#reference{font: .85rem/1.6 monospace;overflow-wrap:anywhere;color:#48615d}
+#declaration label{display:block;font-weight:650;margin-bottom:.4rem}
+#birth-date{font:inherit;color:inherit;background:white;width:100%;min-width:0;min-height:3rem;padding:.65rem .85rem;border:1px solid #6f8781;border-radius:6px}
+#birth-date:focus-visible{outline:2px solid #126345;outline-offset:3px}
+#date-note{font-size:.9rem;line-height:1.45;color:#425650;margin:.55rem 0 1.15rem}
+#declaration:not([hidden]) + button{width:100%}
 canvas{max-width:100%;height:auto;margin:0 auto 1.25rem}
 canvas:not([hidden]){display:block}
 details{border-block:1px solid #ccd6d2}

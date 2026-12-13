@@ -1,7 +1,8 @@
 # U-net Demo Age Authority
 
 Standalone demo provider for https://gov.egress.live. This is not a government service.
-Only operator-provisioned synthetic subjects can qualify. No real identity verification.
+Signed-in, unassigned users can declare a fictional date for the supermarket demo.
+No identity verification is performed. Do not accept this credential for real age checks.
 See [SETUP.md](SETUP.md) for the Neon schema, Vercel variables and rollout gates.
 
 ## Architecture
@@ -13,8 +14,10 @@ See [SETUP.md](SETUP.md) for the Neon schema, Vercel variables and rollout gates
   session is not an issuance authorization. The native wallet owns consent, holder
   binding, decryption, revocation keys and import. Only public request selectors
   and a hash of the delivery capability reach the web admission route.
-- The server maps the scoped ID to an operator-assigned synthetic record and derives
-  the age at issuance in Europe/Amsterdam. A February 29 birthday qualifies on
+- The server calculates the age in Europe/Amsterdam. A first adult declaration saves
+  only a fixed demo age, not the submitted date. It cannot replace an operator record,
+  a prior declaration, or a suspended subject. Existing operator records still age
+  from their synthetic dates at issuance. A February 29 birthday qualifies on
   March 1 in non-leap years. The signed, encrypted credential contains age, service
   account generation and expiry. The shop must verify the range proof separately.
 - SDK account locks protect immutable admission and recovery context. The recovery

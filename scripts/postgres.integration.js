@@ -57,8 +57,8 @@ test("isolated PostgreSQL + signed login, readiness, native admission, ledger re
   Object.assign(process.env,{DASHBOARD_BROADCAST_PUBLIC_KEY_PEM:pub,UNET_PROVIDER_SESSION_SECRET:randomBytes(32).toString("hex"),
     LEDGER_V2_READ_URL:"https://read.invalid",LEDGER_V2_CHAIN_ID:"123",LEDGER_V2_CONTRACT_ADDRESS:"0x"+"1".repeat(40),
     LEDGER_V2_RELAYER_URLS:"https://a.invalid,https://b.invalid",UNET_AGE_ISSUANCE_ENABLED:"true",
-    UNET_AGE_REQUEST_TYPE:"fixture_age",UNET_AGE_SCHEMA_ID:"demo_schema",UNET_AGE_VK_ID:"vk"});
-  const check={issuerServiceId:serviceId,issuerId,requestType:"fixture_age",schemaId:"demo_schema",vkId:"vk",
+    UNET_AGE_REQUEST_TYPE:"demo-age-over-18",UNET_AGE_SCHEMA_ID:"unet.demo-age-authority.demo-age-over-18.v1",UNET_AGE_VK_ID:"vk"});
+  const check={issuerServiceId:serviceId,issuerId,requestType:process.env.UNET_AGE_REQUEST_TYPE,schemaId:process.env.UNET_AGE_SCHEMA_ID,vkId:"vk",
     proofProfileId:"claim_range_v1",templateType:"age",issuerKeyHashes:[fixture.credentialPublicKeyHash],
     predicateParams:{claimPath:"age",claimType:"u64",lowerBound:18,upperBound:4294967295},
     credentialPolicy:{validityMode:"fixed",defaultValidityDays:7,renewalMode:"none"}};
@@ -117,17 +117,34 @@ test("isolated PostgreSQL + signed login, readiness, native admission, ledger re
   const user=await overview();
   assert.equal(user.state,"unassigned");
   await assert.rejects(pool.query("UPDATE age_subjects SET enabled=true"),{code:"42501"});
-  const seed=date=>owner.query("UPDATE age_subjects SET enabled=true,synthetic_birth_date=$1 WHERE reference=$2",[date,user.reference]);
+  await assert.rejects(pool.query("UPDATE age_subjects SET declared_demo_age=50"),{code:"42501"});
   const capability=randomBytes(32).toString("base64url");
   const wallet=x25519.keygen();
   const input={holderBinding:"1234",deliveryPublicKey:Buffer.from(wallet.publicKey).toString("base64url"),
     clientRequestId:"fixture-request-00000001",holderRevocationSigner:"0x"+"a".repeat(40),eulaVersion:"1.0.0",
     deliveryCapabilityHash:createHash("sha256").update(capability).digest("hex"),serviceAccountGenerationCommitment:"e".repeat(64)};
-  await seed("2020-01-01");
   assert.equal((await request("attestations/request",input,{cookie})).status,401);
   const authenticated = {cookie,"x-age-account":scopedUserId};
   assert.equal((await request("attestations/request",input,authenticated)).status,403);
-  await seed("1990-01-01");
+  const adult={birthDate:"1990-01-01"};
+  const declare=(body,headers=authenticated)=>request("demo-age",body,headers);
+  assert.equal((await declare(adult,{})).status,401);
+  assert.equal((await declare(adult,{cookie,"x-age-account":"other"})).status,401);
+  assert.equal((await declare(adult,{...authenticated,origin:"https://other.invalid"})).status,403);
+  for (const body of [{age:18},{...adult,reference:user.reference},{birthDate:"2020-02-31"},{birthDate:"2999-01-01"}]) {
+    assert.equal((await declare(body)).status,400);
+  }
+  assert.deepEqual(await (await declare({birthDate:"2020-01-01"})).json(),{success:true,declared:false});
+  assert.equal((await overview()).state,"unassigned");
+  assert.equal((await request("attestations/request",input,authenticated)).status,403);
+  const submissions=await Promise.all([declare(adult),declare(adult)]);
+  assert.deepEqual(submissions.map(r=>r.status).sort(),[200,403]);
+  assert.equal((await declare({birthDate:"1985-01-01"})).status,403);
+  assert.equal((await overview()).state,"eligible");
+  const saved=(await owner.query("SELECT synthetic_birth_date,declared_demo_age,revision FROM age_subjects")).rows[0];
+  assert.equal(saved.synthetic_birth_date,null);
+  assert.equal(saved.revision,2);
+  assert.equal(saved.declared_demo_age,Number(new Intl.DateTimeFormat("en",{timeZone:"Europe/Amsterdam",year:"numeric"}).format(new Date()))-1990);
   assert.equal((await request("attestations/request",{...input,age:50},authenticated)).status,400);
   const first=await (await request("attestations/request",input,authenticated)).json();
   const id=first.request.requestId;
@@ -154,7 +171,7 @@ test("isolated PostgreSQL + signed login, readiness, native admission, ledger re
   assert.equal(envelope.attestationCommitment,item.attestationHash);
   assert.equal(envelope.issuerKeyHash,fixture.credentialPublicKeyHash);
   assert.deepEqual(envelope.claims.map(c=>c.path).sort(),["age","service_account_generation","valid_until"]);
-  assert.equal(envelope.claims.find(c=>c.path==="age").value,new Date().getUTCFullYear()-1990);
+  assert.equal(envelope.claims.find(c=>c.path==="age").value,saved.declared_demo_age);
   assert.equal((await request(path,null,{authorization:"Bearer wrong"})).status,403);
   const ack={requestId:id,deliveryCapability:capability,attestationHash:item.attestationHash};
   assert.equal((await request("attestations/acknowledge",{...ack,attestationHash:hash("1")})).status,409);
@@ -171,4 +188,6 @@ test("isolated PostgreSQL + signed login, readiness, native admission, ledger re
   assert.equal((await delivery()).state,"revoked");
   assert.equal(revoked,true);
   assert.equal((await owner.query("SELECT synthetic_birth_date FROM age_subjects")).rows[0].synthetic_birth_date,null);
+  assert.equal((await owner.query("SELECT declared_demo_age FROM age_subjects")).rows[0].declared_demo_age,null);
+  assert.equal((await pool.query("SELECT declare_demo_age($1,30) AS saved",[scopedUserId])).rows[0].saved,false);
 });

@@ -7,14 +7,16 @@ import {origin, serviceId} from "../src/config.js";
 import {refreshRevocation} from "../src/issuance.js";
 
 test("Android launch completes after current account; request is explicit and ACK must be confirmed",async()=>{
-  const elements=Object.fromEntries(["action","status","qr","reference"].map(k=>[k,{dataset:{}}]));
+  const elements=Object.fromEntries(["action","status","qr","declaration","birth-date"].map(k=>[k,{dataset:{}}]));
+  const date=elements["birth-date"];
+  date.reportValidity=()=>Boolean(date.value);
   const events=[], attempts=new Map();
   const window = new EventTarget();
   const document=Object.assign(new EventTarget(),{getElementById:id=>elements[id]});
   const challenge={serviceId,origin,requestRef:"fixture-ref",challenge:"fixture",protocolVersion:2,
     challengeUrl:origin+"/challenge",approvalUrl:origin+"/approve",expiresAtIso:new Date(Date.now()+90000).toISOString()};
   const user={scopedUserId:"account"};
-  let state="eligible";
+  let state="unassigned";
   const send=(id,result)=>queueMicrotask(()=>window.__unetReceiveHostMessage({source:"unet-host",id,ok:true,result}));
   const context={clientRequestId:"fixture",deliveryPublicKey:"key",holderRevocationSigner:"addr",holderBinding:"123",
     deliveryCapabilityHash:"hash",serviceAccountGenerationCommitment:"commitment"};
@@ -37,6 +39,12 @@ test("Android launch completes after current account; request is explicit and AC
     if (url.endsWith("/challenge")) return ok({challenge});
     if (url.endsWith("/exchange")) return ok(user);
     if (url.endsWith("/overview")) return ok({...user,state,requestType:"age_check",reference:"selector",eulaVersion:"1.0.0"});
+    if (url.endsWith("/demo-age")) {
+      assert.equal(options.headers["x-age-account"],user.scopedUserId);
+      assert.deepEqual(JSON.parse(options.body),{birthDate:date.value});
+      if (date.value==="1990-01-01") state="eligible";
+      return ok({declared:state==="eligible"});
+    }
     if (url.endsWith("/request")) {
       assert.deepEqual(JSON.parse(options.body),{...context,eulaVersion:"1.0.0"});
       assert.equal(options.headers["x-age-account"],user.scopedUserId);
@@ -51,6 +59,16 @@ test("Android launch completes after current account; request is explicit and AC
   for(let n=0;n<50 && elements.action.disabled;n++) await delay(5);
   assert.deepEqual(events,["/api/unet/login/challenge","host.createServiceSession","/api/unet/login/exchange",
     "/api/unet/overview","host.completeLaunch"]);
+  assert.equal(elements.declaration.hidden,false);
+  date.value="2020-01-01";
+  await elements.action.onclick();
+  assert.match(elements.status.textContent,/under 18/);
+  date.value="1990-01-01";
+  await elements.action.onclick();
+  assert.equal(date.value,"");
+  assert.equal(elements.declaration.hidden,true);
+  assert.equal(elements.action.textContent,"Request 18+ credential");
+  assert.ok(!events.includes("host.prepareProviderCredentialRequest"));
   await elements.action.onclick();
   assert.equal(elements.status.textContent,"Wallet delivery confirmed.");
   assert.equal(attempts.size,0);

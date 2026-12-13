@@ -1,7 +1,7 @@
 import { Pool } from "pg";
 import { providerDatabaseOptions } from "./provider-database-options.js";
 import { requireThat } from "./config.js";
-import { eligibleForSyntheticAge18 } from "./age-policy.js";
+import { subjectAge } from "./age-policy.js";
 
 let pool;
 export function database() {
@@ -31,12 +31,12 @@ export async function transaction(pool, run) {
 }
 
 export async function subject(db, account, lock = false) {
-  const row = (await db.query(`SELECT a.status, s.reference, s.revision, s.enabled,
+  const row = (await db.query(`SELECT a.status, s.reference, s.revision, s.enabled, s.declared_demo_age,
     to_char(s.synthetic_birth_date, 'YYYY-MM-DD') AS birthday
     FROM unet_service_accounts_v2 a JOIN age_subjects s ON a.scoped_user_id=s.account_id
     WHERE a.scoped_user_id=$1 ${lock ? "FOR UPDATE OF a,s" : ""}`, [account])).rows[0];
   return { ...row, eligible: row?.status === "active" && row.enabled === true
-    && eligibleForSyntheticAge18(row.birthday, new Date()) };
+    && subjectAge(row, new Date()) >= 18 };
 }
 
 export async function queueRevocation(db, id) {

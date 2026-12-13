@@ -1,5 +1,4 @@
-// Issuer-side only. The caller supplies its clock and a date from its own
-// authenticated synthetic subject record, never a request body or a shop ID.
+// The issuer's calendar defines age, including on the day of the 18th birthday.
 const referenceCalendar = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Europe/Amsterdam", calendar: "gregory", numberingSystem: "latn",
   year: "numeric", month: "2-digit", day: "2-digit",
@@ -19,4 +18,8 @@ export function syntheticAge(birthDate, now) {
 
 export function eligibleForSyntheticAge18(birthDate, now) {
   return syntheticAge(birthDate, now) >= 18;
+}
+
+export function subjectAge(person, now) {
+  return person.declared_demo_age ?? syntheticAge(person.birthday, now);
 }

@@ -2,7 +2,8 @@ import QRCode from "qrcode";
 import {runMiniappLogin} from "@u-net/web-login";
 
 const el = id => document.getElementById(id);
-const action = el("action"), qr = el("qr"), ref = el("reference");
+const action = el("action"), qr = el("qr");
+const declaration = el("declaration"), birthDate = el("birth-date");
 const native = !!window.ReactNativeWebView;
 const lifetime = new AbortController();
 const signal = lifetime.signal;
@@ -25,7 +26,10 @@ async function run(handler) {
   try { await handler(); }
   catch {
     qr.hidden = true;
-    message(handler === signIn ? "Sign-in or account status unavailable." :
+    declaration.hidden = true;
+    birthDate.value = "";
+    message(handler === declareAge ? "Could not confirm your demo age. Check account status before trying again." :
+      handler === signIn || handler === refresh ? "Sign-in or account status unavailable." :
       "Delivery not confirmed. Check the existing request before trying again.",true);
     const login = handler === signIn || handler === refresh;
     command(login ? "Retry sign-in" : "Check status", login ? signIn : refresh);
@@ -36,8 +40,11 @@ async function api(path,body,step=signal) {
   const request = await fetch("/api/unet/"+path,{cache:"no-store",credentials:"same-origin",redirect:"error",
     signal:AbortSignal.any([signal,step,AbortSignal.timeout(45000)]),
     ...(body ? {method:"POST",headers:{"content-type":"application/json",
-      ...(path.startsWith("attestations/") ? {"x-age-account":account.scopedUserId} : {})},body:JSON.stringify(body)} : {})});
+      ...(path.startsWith("attestations/") || path === "demo-age" ? {"x-age-account":account.scopedUserId} : {})},body:JSON.stringify(body)} : {})});
   const result = await request.json();
+  if (path === "demo-age" && request.status === 400 && result.error === "invalid_request") {
+    return {invalidDate:true};
+  }
   if (!request.ok || result.success !== true || signal.aborted) throw Error();
   return result;
 }
@@ -90,7 +97,8 @@ async function initialize(user,step) {
   return data;
 }
 async function signIn() {
-  ref.hidden = qr.hidden = true;
+  declaration.hidden = qr.hidden = true;
+  birthDate.value = "";
   message("Connecting to U-net...");
   if (location.origin !== "https://gov.egress.live") throw Error();
   if (native) {
@@ -117,9 +125,29 @@ async function signIn() {
 }
 
 async function refresh() { await initialize(account,signal); }
+async function declareAge() {
+  if (!birthDate.reportValidity()) return;
+  birthDate.disabled = true;
+  try {
+    message("Checking your demo age...");
+    const result = await api("demo-age",{birthDate:birthDate.value});
+    if (result.invalidDate) {
+      message("Choose a valid date in the past, up to 125 years ago.",true);
+      return;
+    }
+    if (result.declared === false) {
+      message("This date is under 18. No age was saved or credential issued.",true);
+      return;
+    }
+    if (result.declared !== true) throw Error();
+    birthDate.value = "";
+    declaration.hidden = true;
+    await refresh();
+  } finally { birthDate.disabled = false; }
+}
 function render(data) {
   const text = {
-    unassigned:"Signed in. No synthetic record has been assigned.",
+    unassigned:"Enter a demo birthday to check if you qualify for 18+.",
     ineligible:"This demo account does not qualify for an 18+ credential.",
     setup:"Signed in. The demo issuer is awaiting configuration.",
     eligible:native ? "Your demo account qualifies for an 18+ credential." : "Eligible. Open this miniapp in U-net to receive your credential.",
@@ -128,10 +156,10 @@ function render(data) {
     delivered:"Wallet delivery confirmed.",
     expired:"Credential expired.", revoked:"Credential revoked.", revoking:"Revocation pending."
   };
-  ref.hidden = data.state !== "unassigned";
-  ref.textContent = ref.hidden ? "" : "Demo reference: "+data.reference;
+  declaration.hidden = data.state !== "unassigned";
   message(text[data.state] || "Credential unavailable.");
-  if (native && data.state === "eligible") command("Request 18+ credential",()=>receive(data));
+  if (data.state === "unassigned") command("Check and save demo age",declareAge);
+  else if (native && data.state === "eligible") command("Request 18+ credential",()=>receive(data));
   else if (native && ["pending","ready"].includes(data.state)) command("Resume delivery",()=>receive(data));
   else command("Check status",refresh);
 }
@@ -174,7 +202,7 @@ async function receive(data) {
   await refresh();
 }
 
-window.addEventListener("pagehide",()=>lifetime.abort(),{once:true});
+window.addEventListener("pagehide",()=>{ birthDate.value=""; lifetime.abort(); },{once:true});
 window.addEventListener("pageshow",e=>{ if (e.persisted) location.reload(); });
 if (native) void run(signIn);
 else command("Sign in with U-net",signIn);

@@ -7,6 +7,7 @@ import {broadcast} from "./broadcast.js";
 import {admit,deliver,revoke,refreshRevocation} from "./issuance.js";
 import {processIssue,processRevocation,sweep} from "./worker.js";
 import {activePolicy} from "./policy.js";
+import {syntheticAge} from "./age-policy.js";
 
 const methods = {
   "login/challenge":{GET:"challengeDetails",POST:"challenge"},
@@ -14,6 +15,7 @@ const methods = {
   "login/exchange":{POST:"exchange"}, "account/retire":{POST:"retire"},
   "official-inbox":{POST:"officialInbox"}, "official-messaging/broadcast":{POST:"broadcast"},
   "self-test":{POST:"selfTest"}, "overview":{GET:"overview"}, "recovery":{GET:"recovery"},
+  "demo-age":{POST:"declareAge"},
   "attestations/request":{POST:"request"}, "attestations/process":{POST:"process"},
   "attestations/delivery":{GET:"delivery"}, "attestations/acknowledge":{POST:"ack"},
   "attestations/renew":{POST:"renew"}, "attestations/revoke":{POST:"revoke"}
@@ -35,7 +37,8 @@ async function overview(db,account) {
       && await refreshRevocation(db,policy,{requestId:recent.request_id,attestationHash:recent.attestation_hash})) {
     recent.state = "revoked";
   }
-  const state = !person.enabled ? "unassigned" : !person.eligible ? "ineligible" :
+  const pristine = !recent && person.revision === 1 && !person.enabled && !person.birthday && person.declared_demo_age == null;
+  const state = pristine ? "unassigned" : !person.eligible ? "ineligible" :
     !requestType ? "setup" : !recent || ["revoked","denied"].includes(recent.state) ? "eligible" :
     recent.revoking ? "revoking" : Number(recent.valid_until) <= Date.now()/1000 ? "expired" : recent.state;
   const resume = ["pending","ready"].includes(state) && recent.check_id === requestType;
@@ -51,12 +54,24 @@ async function dispatch(db,request,url,action) {
     requireThat(secret?.length >= 32 && token.length === expected.length && timingSafeEqual(token,expected),"login_required");
     return json(await sweep(db));
   }
-  if (action === "overview" || action === "request" || action === "process") {
+  if (action === "overview" || action === "request" || action === "process" || action === "declareAge") {
     assertDirectLoginBrowserOrigin(request,origin,action !== "overview");
     const account = await principal(db,request);
     if (action === "overview") return overview(db,account);
     requireThat(request.headers.get("x-age-account") === account,"login_required");
     const input = await request.json();
+    if (action === "declareAge") {
+      requireThat(process.env.UNET_AGE_ISSUANCE_ENABLED === "true"
+        && process.env.UNET_AGE_REQUEST_TYPE === "demo-age-over-18"
+        && process.env.UNET_AGE_SCHEMA_ID === "unet.demo-age-authority.demo-age-over-18.v1","not_eligible");
+      requireThat(input && Object.keys(input).length === 1 && typeof input.birthDate === "string","invalid_request");
+      const age = syntheticAge(input.birthDate,new Date());
+      requireThat(Number.isInteger(age) && age >= 0 && age <= 125,"invalid_request");
+      if (age < 18) return json({success:true,declared:false});
+      const result = await db.query("SELECT public.declare_demo_age($1,$2) AS saved",[account,age]);
+      requireThat(result.rows[0]?.saved,"not_eligible");
+      return json({success:true,declared:true});
+    }
     if (action === "request") return json(await admit(db,account,input),202);
     requireThat(typeof input.requestId === "string" && (await db.query(
       "SELECT 1 FROM unet_attestation_requests_v2 WHERE service_account_ref=$1 AND request_id=$2 AND state='pending'",

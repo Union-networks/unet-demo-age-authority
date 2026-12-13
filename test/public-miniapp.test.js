@@ -15,11 +15,13 @@ test("the public manifest pins only the login and delivery permissions", async (
   assert.deepEqual((await readdir(new URL(".well-known/", root))).sort(), ["unet-miniapp.json","unet-service.json"]);
 });
 
-test("page uses only local assets and never collects a date of birth", async () => {
+test("page uses local assets and labels the hidden demo date as self-declared", async () => {
   const html = await readFile(new URL("index.html", root), "utf8");
   assert.match(html, /<h1>Demo Age Authority<\/h1>/);
   assert.match(html, /Sign in with U-net/);
-  assert.doesNotMatch(html, /<(?:form|input)\b/i);
+  assert.match(html, /id="declaration" hidden/);
+  assert.match(html, /id="birth-date" type="date" required autocomplete="off"/);
+  assert.match(html, /Self-declared/);
   for (const [, path] of html.matchAll(/(?:href|src)="([^"]+)"/g)) {
     assert.match(path, /^\/[a-z.-]+$/);
     assert.ok((await readFile(new URL(path.slice(1), root))).length > 0);
