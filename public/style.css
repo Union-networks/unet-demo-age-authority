@@ -9,7 +9,14 @@ h1{font-size:2.5rem;line-height:1.1;margin:2.6rem 0 .6rem}
 section{display:grid;grid-template-columns:3.875rem minmax(0,1fr);gap:1rem;align-items:start;border-top:3px solid #187357;padding-top:1.5rem}
 h2{font-size:1.3rem;line-height:1.25;margin:0}
 section p{margin:.5rem 0 0;color:#425650}
-.status{margin:1.35rem 0;background:#faf0d2;border-left:3px solid #ab791a;padding:.7rem 1rem;color:#534118}
+.status{margin:1.35rem 0;background:#ecf4f1;border-left:3px solid #187357;padding:.7rem 1rem;color:#203e34}
+.status[data-error=true]{background:#faf0d2;border-color:#ab791a;color:#534118}
+button{font:inherit;font-weight:650;background:#126345;color:white;padding:.8rem 1.15rem;border:0;border-radius:6px;cursor:pointer;margin-bottom:1.25rem}
+button:disabled{opacity:.6;cursor:wait}
+button:focus-visible{outline:2px solid #126345;outline-offset:3px}
+#reference{font: .85rem/1.6 monospace;overflow-wrap:anywhere;color:#48615d}
+canvas{max-width:100%;height:auto;margin:0 auto 1.25rem}
+canvas:not([hidden]){display:block}
 details{border-block:1px solid #ccd6d2}
 summary{padding:1rem 0;font-weight:650;cursor:pointer}
 summary:focus-visible{outline:2px solid #187357;outline-offset:3px}

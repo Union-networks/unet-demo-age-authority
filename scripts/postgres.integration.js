@@ -1,0 +1,174 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {Pool} from "pg";
+import {readFileSync} from "node:fs";
+import {generateKeyPairSync,sign,randomBytes,createHash} from "node:crypto";
+import {Interface,keccak256,AbiCoder} from "ethers";
+import {x25519} from "@noble/curves/ed25519.js";
+import {xchacha20poly1305} from "@noble/ciphers/chacha.js";
+import {hkdf} from "@noble/hashes/hkdf.js";
+import {sha256} from "@noble/hashes/sha2.js";
+import {generateAttestationIssuerEnv,createDomainAdminControlAuthorizationV2} from "@u-net/issuer";
+import {route} from "../src/routes.js";
+import {processIssue,processRevocation} from "../src/worker.js";
+import {serviceId,origin,issuerId,control} from "../src/config.js";
+import {admit} from "../src/issuance.js";
+
+const hash = n=>"0x"+n.repeat(64);
+const block = {blockHash:hash("a"),checkedHeadHash:hash("b"),blockNumber:1,checkedHeadNumber:2,confirmations:2,requiredConfirmations:2};
+const abi = new Interface([
+  "function anchor((bytes32 attestationHash,bytes32 issuerIdHash,address holderRevocationSigner,bytes32 requestIdHash,uint64 issuerKeyEpoch,uint256 nonce,uint64 deadline) operation, bytes signature)",
+  "function revokeByIssuer((bytes32 attestationHash,bytes32 issuerIdHash,bytes32 requestIdHash,bytes32 reasonHash,uint64 issuerKeyEpoch,uint256 nonce,uint64 deadline) operation, bytes signature)"
+]);
+function evidence(body) {
+  const {kind,chainId,ledgerAddress,signerAddress,attempts,expected} = body;
+  const bytes=attempts.map(s=>abi.encodeFunctionData(kind==="anchor"?"anchor":"revokeByIssuer",[s.operation,s.signature]));
+  const attemptsDigest=keccak256(AbiCoder.defaultAbiCoder().encode(["string","uint256","address","string","address","bytes[]"],
+    ["unet:internal:v2:issuer-operation-target:1",chainId,ledgerAddress,kind,signerAddress,bytes]));
+  return {kind,chainId,ledgerAddress,issuerIdHash:expected.issuerIdHash,attestationHash:expected.attestationHash,
+    expectedHolderRevocationSigner:expected.holderRevocationSigner??null,attemptsDigest,attemptCount:1,
+    maxDeadline:String(attempts[0].operation.deadline),targetStatus:kind==="anchor"?"active":"revoked",
+    ...block,blockTimestamp:String(Math.floor(Date.now()/1000)),codeHash:hash("c")};
+}
+
+test("isolated PostgreSQL + signed login, readiness, native admission, ledger receipt, ACK and retirement", async t=>{
+  assert.equal(process.env.PGHOST,"127.0.0.1");
+  assert.equal(process.env.PGUSER,"age_fixture");
+  const admin=new Pool();
+  t.after(()=>admin.end());
+  await admin.query('CREATE DATABASE "demo-age-authority"');
+  const owner=new Pool({database:serviceId});
+  t.after(()=>owner.end());
+  const sql=name=>readFileSync(new URL(name,import.meta.url),"utf8");
+  const role=await owner.query(sql("create-role.sql"));
+  const pw=role.find(r=>r.rows.length).rows[0].private_runtime_password;
+  await owner.query(sql("setup.sql"));
+  await owner.query(sql("setup.sql"));
+  const pool=new Pool({database:serviceId,user:"age_runtime",password:pw});
+  t.after(()=>pool.end());
+  const {privateKey,publicKey}=generateKeyPairSync("ed25519");
+  const pub=publicKey.export({format:"pem",type:"spki"});
+  const priv=privateKey.export({format:"pem",type:"pkcs8"});
+  const fixture=await generateAttestationIssuerEnv({serviceId,issuerId});
+  for (const line of fixture.env.split("\n")) {
+    const pos=line.indexOf("=");
+    process.env[line.slice(0,pos)]=line.slice(pos+1);
+  }
+  Object.assign(process.env,{DASHBOARD_BROADCAST_PUBLIC_KEY_PEM:pub,UNET_PROVIDER_SESSION_SECRET:randomBytes(32).toString("hex"),
+    LEDGER_V2_READ_URL:"https://read.invalid",LEDGER_V2_CHAIN_ID:"123",LEDGER_V2_CONTRACT_ADDRESS:"0x"+"1".repeat(40),
+    LEDGER_V2_RELAYER_URLS:"https://a.invalid,https://b.invalid",UNET_AGE_ISSUANCE_ENABLED:"true",
+    UNET_AGE_REQUEST_TYPE:"fixture_age",UNET_AGE_SCHEMA_ID:"demo_schema",UNET_AGE_VK_ID:"vk"});
+  const check={issuerServiceId:serviceId,issuerId,requestType:"fixture_age",schemaId:"demo_schema",vkId:"vk",
+    proofProfileId:"claim_range_v1",templateType:"age",issuerKeyHashes:[fixture.credentialPublicKeyHash],
+    predicateParams:{claimPath:"age",claimType:"u64",lowerBound:18,upperBound:4294967295},
+    credentialPolicy:{validityMode:"fixed",defaultValidityDays:7,renewalMode:"none"}};
+  let committed,revoked=false,targetAvailable=false;
+  const old=global.fetch;
+  t.after(()=>{global.fetch=old});
+  global.fetch=async (url,init)=>{
+    const {pathname}=new URL(url);
+    const data=init?.body && JSON.parse(init.body);
+    const json=(payload,status=200)=>Response.json({success:true,protocolVersion:2,...payload},{status});
+    if (url===control+"/.well-known/unet-control-keys.json") return json({keys:[{algorithm:"Ed25519",keyId:"test",publicKeyPem:pub}]});
+    if (pathname==="/v1/verification-checks") return json({checks:[check]});
+    if (pathname.includes("/nonces/issuer/")) return json({result:{issuerIdHash:pathname.split("/").pop(),ledgerNonce:committed?"1":"0"}});
+    if (pathname.endsWith("/anchor/reconcile")) {
+      if (!committed) return json({status:"pending",reason:"receipt_pending"},202);
+      assert.deepEqual(data.operation,committed.operation);
+      return json({status:"confirmed",receipt:{...block,chainId:123,ledgerAddress:data.ledgerAddress,
+        attestationHash:data.operation.attestationHash,issuerIdHash:data.operation.issuerIdHash,transactionHash:hash("f"),status:"active"}});
+    }
+    if (pathname.endsWith("/operations/anchor")) {
+      if (committed) assert.deepEqual(data,committed);
+      committed=data;
+      throw Error("simulated lost response");
+    }
+    if (pathname.endsWith("/target-evidence")) {
+      if (!targetAvailable || (data.kind==="issuer_revoke"&&!revoked)) return json({status:"pending",reason:"target_pending"},202);
+      return json({status:"target_nonexecutable",evidence:evidence(data)});
+    }
+    if (pathname.includes("/attestations/")) return json({result:{protocolVersion:2,attestationHash:pathname.split("/").pop(),status:revoked?"revoked":"active"}});
+    if (pathname.endsWith("/revoke/issuer")) {revoked=true;return json({transactionHash:hash("d")});}
+    throw Error("Unexpected upstream");
+  };
+  const request=(path,body,headers={})=>route(new Request(origin+"/api/unet/"+path,
+    {method:body?"POST":"GET",headers:{origin,"content-type":"application/json",...headers},body:body?JSON.stringify(body):undefined}),()=>pool);
+  const probe={version:1,action:"provider.self-test",serviceId,nonce:"probe",checks:["database","replay","direct_login","issuer_storage","delivery","revocation","official_messaging"]};
+  const authorization=createDomainAdminControlAuthorizationV2({keyId:"test",privateKeyPem:priv,method:"POST",body:probe,path:"/api/unet/self-test",audience:serviceId});
+  const probeHeaders={"x-unet-control-authorization":authorization};
+  const results=await (await request("self-test",probe,probeHeaders)).json();
+  assert.equal(results.results?.filter(r=>r.status==="passed").length,7,JSON.stringify(results));
+  assert.equal((await request("self-test",probe,probeHeaders)).status,403);
+  const signed=lines=>sign(null,Buffer.from(lines.join("\n")),privateKey).toString("base64url");
+  const created=await request("login/challenge",{});
+  const c=(await created.json()).challenge;
+  assert.ok(c);
+  const secret=created.headers.get("set-cookie").split(";")[0];
+  const scopedUserId="demo_account_123456",signedAtIso=new Date().toISOString();
+  const approval={protocolVersion:2,serviceId,origin,requestRef:c.requestRef,scopedUserId,accountPublicKeyPem:pub,signedAtIso,
+    signature:signed(["unet-direct-login-v2",serviceId,origin,c.requestRef,c.challenge,c.expiresAtIso,scopedUserId,pub,signedAtIso])};
+  assert.equal((await request("login/approve",approval)).status,200);
+  assert.notEqual((await request("login/exchange",{requestRef:c.requestRef})).status,200);
+  const exchanged=await request("login/exchange",{requestRef:c.requestRef},{cookie:secret});
+  assert.equal(exchanged.status,200);
+  assert.equal(exchanged.headers.getSetCookie().length,2);
+  const cookie=exchanged.headers.getSetCookie()[0].split(";")[0];
+  const overview=async()=> (await request("overview",null,{cookie})).json();
+  const user=await overview();
+  assert.equal(user.state,"unassigned");
+  await assert.rejects(pool.query("UPDATE age_subjects SET enabled=true"),{code:"42501"});
+  const seed=date=>owner.query("UPDATE age_subjects SET enabled=true,synthetic_birth_date=$1 WHERE reference=$2",[date,user.reference]);
+  const capability=randomBytes(32).toString("base64url");
+  const wallet=x25519.keygen();
+  const input={holderBinding:"1234",deliveryPublicKey:Buffer.from(wallet.publicKey).toString("base64url"),
+    clientRequestId:"fixture-request-00000001",holderRevocationSigner:"0x"+"a".repeat(40),eulaVersion:"1.0.0",
+    deliveryCapabilityHash:createHash("sha256").update(capability).digest("hex"),serviceAccountGenerationCommitment:"e".repeat(64)};
+  await seed("2020-01-01");
+  assert.equal((await request("attestations/request",input,{cookie})).status,401);
+  const authenticated = {cookie,"x-age-account":scopedUserId};
+  assert.equal((await request("attestations/request",input,authenticated)).status,403);
+  await seed("1990-01-01");
+  assert.equal((await request("attestations/request",{...input,age:50},authenticated)).status,400);
+  const first=await (await request("attestations/request",input,authenticated)).json();
+  const id=first.request.requestId;
+  assert.equal((await admit(pool,scopedUserId,input)).request.requestId,id);
+  await assert.rejects(admit(pool,scopedUserId,{...input,holderBinding:"456"}));
+  await assert.rejects(processIssue(pool,id),/receipt_pending/);
+  assert.ok(committed);
+  const path="attestations/delivery?requestId="+id;
+  const delivery=async()=> (await request(path,null,{authorization:"Bearer "+capability})).json();
+  assert.equal((await delivery()).encryptedCredentialEnvelope,undefined);
+  await new Promise(resolve=>setTimeout(resolve,15500));
+  targetAvailable=true;
+  await processIssue(pool,id);
+  const item=await delivery();
+  assert.equal(item.state,"ready");
+  assert.ok(item.encryptedCredentialEnvelope.ciphertext);
+  const {senderPublicKey,nonce,ciphertext}=item.encryptedCredentialEnvelope;
+  const decode=s=>Buffer.from(s,"base64url");
+  const shared=x25519.getSharedSecret(wallet.secretKey,decode(senderPublicKey));
+  const key=hkdf(sha256,shared,Buffer.from("unet-credential-delivery-v2"),Buffer.from("credential-envelope"),32);
+  const plain=Buffer.from(xchacha20poly1305(key,decode(nonce)).decrypt(decode(ciphertext))).toString();
+  const envelope=JSON.parse(plain);
+  assert.equal(plain.includes("1990-01-01"),false);
+  assert.equal(envelope.attestationCommitment,item.attestationHash);
+  assert.equal(envelope.issuerKeyHash,fixture.credentialPublicKeyHash);
+  assert.deepEqual(envelope.claims.map(c=>c.path).sort(),["age","service_account_generation","valid_until"]);
+  assert.equal(envelope.claims.find(c=>c.path==="age").value,new Date().getUTCFullYear()-1990);
+  assert.equal((await request(path,null,{authorization:"Bearer wrong"})).status,403);
+  const ack={requestId:id,deliveryCapability:capability,attestationHash:item.attestationHash};
+  assert.equal((await request("attestations/acknowledge",{...ack,attestationHash:hash("1")})).status,409);
+  for (let i=0;i<2;i++) assert.equal((await request("attestations/acknowledge",ack)).status,200);
+  assert.equal((await overview()).state,"delivered");
+  assert.equal((await request("attestations/revoke",{...ack,deliveryCapability:"wrong",idempotencyId:"bad"})).status,403);
+  const operationId="retire_demo_00000000001";
+  const retire={protocolVersion:2,serviceId,origin,operationId,signedAtIso,scopedUserId,
+    signature:signed(["unet-service-account-retirement-v2",serviceId,origin,scopedUserId,operationId,signedAtIso])};
+  assert.equal((await request("account/retire",retire)).status,200);
+  assert.equal((await request("overview",null,{cookie})).status,401);
+  assert.equal((await delivery()).encryptedCredentialEnvelope,undefined);
+  await processRevocation(pool,id);
+  assert.equal((await delivery()).state,"revoked");
+  assert.equal(revoked,true);
+  assert.equal((await owner.query("SELECT synthetic_birth_date FROM age_subjects")).rows[0].synthetic_birth_date,null);
+});

@@ -1,0 +1,7 @@
+node_modules/
+.env*
+.vercel/
+public/app.js
+*.pem
+*.dpapi
+*.log

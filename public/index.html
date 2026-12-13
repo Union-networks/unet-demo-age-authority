@@ -7,6 +7,7 @@
   <title>Demo Age Authority | U-net</title>
   <link rel="icon" href="/credential.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
 </head>
 <body>
   <main>
@@ -20,12 +21,16 @@
         <p>Confirms that a demo shopper is at least 18 without sharing their date of birth with the supermarket.</p>
       </div>
     </section>
-    <p class="status"><strong>Not issuing yet</strong> &middot; No credential requests are being accepted.</p>
+    <p class="status" id="status" role="status">Sign in to check your demo account.</p>
+    <canvas id="qr" hidden aria-label="U-net sign-in QR"></canvas>
+    <button id="action" disabled>Sign in with U-net</button>
+    <p id="reference" hidden></p>
     <details>
       <summary>About this credential</summary>
       <dl>
         <dt>Issuer</dt><dd>U-net Demo Age Authority</dd>
-        <dt>Eligibility</dt><dd>18 or older on the reference date in the Netherlands.</dd>
+        <dt>Eligibility</dt><dd>18 or older on the issue date in the Netherlands.</dd>
+        <dt>Wallet data</dt><dd>The credential contains your synthetic age at issue, account binding and expiry. It does not contain a date of birth.</dd>
         <dt>Source</dt><dd>Synthetic demo records only. No identity document or personal details are needed here.</dd>
       </dl>
     </details>

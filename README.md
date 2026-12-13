@@ -1,30 +1,43 @@
 # U-net Demo Age Authority
 
-Staging-only issuer for the Android supermarket demonstration. The supermarket
-is a different service: it verifies current eligibility and must not receive the
-shopper's birth date. This is not a government issuer or an identity-proofing service.
+Standalone demo provider for https://gov.egress.live. This is not a government service.
+Only operator-provisioned synthetic subjects can qualify. No real identity verification.
+See [SETUP.md](SETUP.md) for the Neon schema, Vercel variables and rollout gates.
 
-The read-only miniapp is served at https://gov.egress.live/ and publishes its
-discovery manifest at `/.well-known/unet-miniapp.json`. Vercel serves only
-`public/` after `npm run build` checks the age policy and public files. No
-dependencies, private environment variables or network calls are needed to build.
-The miniapp requests no permissions. The private eligibility predicate is not a
-credential or a verifier result. No domain claim, issuer or login is activated
-by deployment. For ownership review, the canonical domain serves a separate
-server-side function at `/.well-known/unet-provider-claim.json`. Set
-`UNET_PROVIDER_CLAIM_ID`, `UNET_PROVIDER_CLAIM_CHALLENGE`, and
-`UNET_PROVIDER_CLAIM_TOKEN` in the Vercel environment serving that domain and
-redeploy after changing them. The token must have its one-time value, not an
-empty template value. If configured, `UNET_PROVIDER_SERVICE_ID` and
-`UNET_PROVIDER_ORIGIN` must match the published manifest. Never put the token
-in the manifest, static output, source control, or client configuration.
+## Architecture
 
-Use only operator-provisioned synthetic birth dates attached to the authenticated
-issuer-scoped account. Calculate the threshold at midnight in Europe/Amsterdam.
-For this synthetic policy, a February 29 birthday falls on March 1 in non-leap
-years. Never accept a birth date or an eligibility flag from the browser.
+- The discovery and ownership routes remain separate. The V2 manifest declares the
+  login, retirement, signed self-test, official messaging and direct issuer endpoints.
+- The browser QR and Android WebView use the SDK's cookie-bound Direct Login V2.
+  The WebView reports launch readiness only after account initialization. A scoped
+  session is not an issuance authorization. The native wallet owns consent, holder
+  binding, decryption, revocation keys and import. Only public request selectors
+  and a hash of the delivery capability reach the web admission route.
+- The server maps the scoped ID to an operator-assigned synthetic record and derives
+  the age at issuance in Europe/Amsterdam. A February 29 birthday qualifies on
+  March 1 in non-leap years. The signed, encrypted credential contains age, service
+  account generation and expiry. The shop must verify the range proof separately.
+- SDK account locks protect immutable admission and recovery context. The recovery
+  journal and signer lane commit the same operation before transmission. Receipt
+  and target evidence are independent: neither a 200 nor a relayer hash publishes
+  a credential. Only the matching authenticated ACK marks it delivered. Revocation
+  disables delivery locally before the worker confirms its on-chain effect.
+- A lost submission is reconciled against the exact saved operation. If evidence
+  is unavailable or a signed operation expires ambiguously, keep the journal and
+  investigate. There is deliberately no "force active", automatic re-sign or
+  dashboard-password fallback. The recovery worker can also be invoked with
+  `npm run worker` from a trusted process with the same server configuration.
 
-Before enabling issuance: register the distinct staging issuer, pin the approved
-18+ check/profile, integrate normal wallet sign-in and acknowledged delivery,
-and verify expiration, issuer revocation and holder revocation. Keep private
-keys, real identity documents and operator subject records out of Git.
+## Local verification
+
+Run `npm ci`, then `npm run build` (includes tests). Run `npm run test:pg` as
+a non-administrator with PostgreSQL 18 tools (optionally specify PG_BIN). This
+creates and stops its own password-protected loopback cluster and generates
+disposable keys. Ledger, control discovery, catalog and Android bridge responses
+are fixtures. These tests are not a hosted readiness result or phone acceptance.
+`node scripts/migrate.js` emits the reviewed schema from the pinned SDK.
+
+The vendor SDK tarballs match the Demo Supermarket lockfile. The age service
+adapts the Safety Center 6ede13e broadcast and transport implementations and
+the supermarket's required SCRAM channel-binding adapter. It shares no secrets,
+databases, cookie names, subscriptions or synthetic subjects with either.

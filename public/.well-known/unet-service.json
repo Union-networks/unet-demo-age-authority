@@ -1,0 +1,32 @@
+{
+  "protocolVersion": 2,
+  "serviceId": "demo-age-authority",
+  "origin": "https://gov.egress.live",
+  "accountPolicy": {
+    "mode": "single",
+    "maxAccounts": 1,
+    "policyVersion": 2
+  },
+  "miniapp": {
+    "launchReadinessVersion": 1
+  },
+  "endpoints": {
+    "challenge": "https://gov.egress.live/api/unet/login/challenge",
+    "approval": "https://gov.egress.live/api/unet/login/approve",
+    "status": "https://gov.egress.live/api/unet/login/status",
+    "exchange": "https://gov.egress.live/api/unet/login/exchange",
+    "retirement": "https://gov.egress.live/api/unet/account/retire",
+    "officialInbox": "https://gov.egress.live/api/unet/official-inbox",
+    "officialBroadcast": "https://gov.egress.live/api/unet/official-messaging/broadcast",
+    "selfTest": "https://gov.egress.live/api/unet/self-test"
+  },
+  "issuer": {
+    "endpoints": {
+      "request": "https://gov.egress.live/api/unet/attestations/request",
+      "status": "https://gov.egress.live/api/unet/attestations/delivery",
+      "acknowledge": "https://gov.egress.live/api/unet/attestations/acknowledge",
+      "renew": "https://gov.egress.live/api/unet/attestations/renew",
+      "revocation": "https://gov.egress.live/api/unet/attestations/revoke"
+    }
+  }
+}
